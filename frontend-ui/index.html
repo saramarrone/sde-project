@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <title>Smart Guestbook — SDE 2026/2027</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; background: #f8fafc; color: #0f172a; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1.25rem; margin-bottom: 1.25rem; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; }
+    .kpi { background: #f1f5f9; padding: 0.75rem; border-radius: 8px; text-align: center; }
+    .kpi strong { display: block; font-size: 1.4rem; color: #0284c7; }
+    input, textarea, select, button { padding: 0.55rem; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.95rem; }
+    button { background: #0284c7; color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button.danger { background: #dc2626; padding: 0.3rem 0.6rem; font-size: 0.8rem; }
+    .msg { border-bottom: 1px solid #e2e8f0; padding: 0.75rem 0; display: flex; justify-content: space-between; align-items: start; }
+    .badge { font-size: 0.75rem; padding: 0.15rem 0.5rem; border-radius: 99px; background: #e0f2fe; color: #0369a1; }
+  </style>
+</head>
+<body>
+  <h1>Smart Guestbook & Threat-Aware Message Board</h1>
+
+  <div class="card">
+    <h3>Accesso Rapido (Opzionale)</h3>
+    <input id="loginUser" placeholder="Username (es. admin o Sara)" />
+    <select id="loginRole">
+      <option value="user">User (Loggato)</option>
+      <option value="admin">Admin (Moderatore)</option>
+    </select>
+    <input id="loginPass" type="password" placeholder="Password (solo Admin: admin123)" />
+    <button onclick="login()">Accedi</button>
+    <button style="background:#64748b" onclick="logout()">Esci (Anonimo)</button>
+    <p id="authStatus" style="font-size:0.85rem; color:#475569;">Modalità attuale: Anonimo</p>
+  </div>
+
+  <div class="card">
+    <h3>Nuovo Messaggio</h3>
+    <div style="display:flex; flex-direction:column; gap:0.6rem;">
+      <input id="author" placeholder="Il tuo nome (opzionale se loggato)" />
+      <textarea id="messageText" rows="3" placeholder="Scrivi un commento..."></textarea>
+      <button onclick="submitMessage()">Pubblica Messaggio</button>
+    </div>
+    <p id="submitFeedback" style="font-weight:600; margin-top:0.6rem;"></p>
+  </div>
+
+  <div class="card">
+    <h3>Live Analytics & KPI</h3>
+    <div class="grid" id="kpiGrid"></div>
+    <p id="aiSummary" style="margin-top:0.9rem; font-style:italic; color:#334155;"></p>
+  </div>
+
+  <div class="card">
+    <h3>Bacheca Messaggi Approvati</h3>
+    <div id="feed"></div>
+  </div>
+
+  <script>
+    const SUBMIT_API = "http://localhost:8001";
+    const FEED_API = "http://localhost:8002";
+    let token = localStorage.getItem("sde_token") || "";
+    let role = localStorage.getItem("sde_role") || "anonymous";
+
+    function updateAuthUI() {
+      document.getElementById("authStatus").innerText = token ? `Loggato come ruolo: ${role.toUpperCase()}` : "Modalità attuale: Anonimo";
+    }
+
+    async function login() {
+      const username = document.getElementById("loginUser").value || "user";
+      const selectedRole = document.getElementById("loginRole").value;
+      const password = document.getElementById("loginPass").value;
+      const res = await fetch(`${SUBMIT_API}/api/v1/auth/login`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, role: selectedRole, password })
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.detail || "Errore login");
+      token = data.access_token; role = data.role;
+      localStorage.setItem("sde_token", token); localStorage.setItem("sde_role", role);
+      updateAuthUI(); loadBoard();
+    }
+
+    function logout() {
+      token = ""; role = "anonymous";
+      localStorage.removeItem("sde_token"); localStorage.removeItem("sde_role");
+      updateAuthUI(); loadBoard();
+    }
+
+    async function submitMessage() {
+      const author = document.getElementById("author").value;
+      const message_text = document.getElementById("messageText").value;
+      const headers = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const res = await fetch(`${SUBMIT_API}/api/v1/submit`, {
+        method: "POST", headers, body: JSON.stringify({ author, message_text })
+      });
+      const data = await res.json();
+      const fb = document.getElementById("submitFeedback");
+      if (res.status === 201) {
+        fb.style.color = "#16a34a";
+        fb.innerText = `Approvato! Sentiment: ${data.data.sentiment_analysis.label}`;
+        document.getElementById("messageText").value = "";
+        loadBoard();
+      } else {
+        fb.style.color = "#dc2626";
+        fb.innerText = `Rifiutato (${res.status}): ${(data.moderation?.flags || []).join(", ")}`;
+        loadBoard();
+      }
+    }
+
+    async function deleteMsg(id) {
+      await fetch(`${FEED_API}/api/v1/messages/${id}`, {
+        method: "DELETE", headers: { "Authorization": `Bearer ${token}` }
+      });
+      loadBoard();
+    }
+
+    async function loadBoard() {
+      const headers = token ? { "Authorization": `Bearer ${token}` } : {};
+      const res = await fetch(`${FEED_API}/api/v1/board`, { headers });
+      const data = await res.json();
+      const ins = data.insights || {};
+      const dist = ins.sentiment_distribution || {};
+
+      let kpis = `
+        <div class="kpi">Ricevuti<strong>${ins.total_received ?? 0}</strong></div>
+        <div class="kpi">Approvati<strong>${ins.total_approved ?? 0}</strong></div>
+        <div class="kpi">Positivi<strong>${dist.POSITIVE ?? 0}</strong></div>
+        <div class="kpi">Neutrali<strong>${dist.NEUTRAL ?? 0}</strong></div>
+        <div class="kpi">Negativi<strong>${dist.NEGATIVE ?? 0}</strong></div>
+      `;
+      if (ins.total_rejected !== undefined) {
+        kpis += `<div class="kpi">Rifiutati<strong>${ins.total_rejected} (${ins.rejection_rate}%)</strong></div>`;
+      }
+      document.getElementById("kpiGrid").innerHTML = kpis;
+      document.getElementById("aiSummary").innerText = ins.ai_summary ? `AI Summary: ${ins.ai_summary}` : "";
+
+      const feed = document.getElementById("feed");
+      feed.innerHTML = (data.messages || []).map(m => `
+        <div class="msg">
+          <div>
+            <strong>${m.author}</strong> <span class="badge">${m.sentiment}</span>
+            <p style="margin:0.35rem 0;">${m.message_text}</p>
+          </div>
+          ${role === "admin" ? `<button class="danger" onclick="deleteMsg('${m.id}')">Elimina</button>` : ""}
+        </div>
+      `).join("");
+    }
+
+    updateAuthUI();
+    loadBoard();
+  </script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: sde-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  data-service:
+    build:
+      context: ./data-service
+    container_name: sde-data-service
+    ports:
+      - "8005:8005"
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  external-adapter:
+    build:
+      context: ./external-adapter
+    container_name: sde-external-adapter
+    ports:
+      - "8006:8006"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.5-flash-lite}
+
+  moderation-service:
+    build:
+      context: ./moderation-service
+    container_name: sde-moderation-service
+    ports:
+      - "8003:8003"
+    environment:
+      - RATE_LIMIT_PER_MIN=10
+
+  analytics-service:
+    build:
+      context: ./analytics-service
+    container_name: sde-analytics-service
+    ports:
+      - "8004:8004"
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - EXTERNAL_ADAPTER_URL=http://external-adapter:8006
+    depends_on:
+      redis:
+        condition: service_healthy
+      external-adapter:
+        condition: service_started
+
+  submission-orchestrator:
+    build:
+      context: ./submission-orchestrator
+    container_name: sde-submission-orchestrator
+    ports:
+      - "8001:8001"
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DATA_SERVICE_URL=http://data-service:8005
+      - MODERATION_SERVICE_URL=http://moderation-service:8003
+      - EXTERNAL_ADAPTER_URL=http://external-adapter:8006
+      - JWT_SECRET=${JWT_SECRET:-super-secret-sde-key-change-in-prod}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
+    depends_on:
+      - data-service
+      - moderation-service
+      - external-adapter
+
+  feed-orchestrator:
+    build:
+      context: ./feed-orchestrator
+    container_name: sde-feed-orchestrator
+    ports:
+      - "8002:8002"
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8005
+      - ANALYTICS_SERVICE_URL=http://analytics-service:8004
+      - JWT_SECRET=${JWT_SECRET:-super-secret-sde-key-change-in-prod}
+    depends_on:
+      - data-service
+      - analytics-service
+
+  frontend-ui:
+    build:
+      context: ./frontend-ui
+    container_name: sde-frontend-ui
+    ports:
+      - "8000:8000"
+    depends_on:
+      - submission-orchestrator
+      - feed-orchestrator
