@@ -21,17 +21,17 @@ class SummaryRequest(BaseModel):
 
 
 def local_fallback_analysis(text: str) -> dict:
-    lowered = text.lower()
+    lowercase_text = text.lower()
     toxic_words = {"idiota", "stupido", "odio", "schifo", "fuck", "shit", "kill"}
     pos_words = {"ottimo", "grande", "bello", "grazie", "loved", "great", "awesome"}
     neg_words = {"male", "brutto", "pessimo", "bad", "terrible", "slow"}
 
-    is_toxic = any(w in lowered for w in toxic_words)
+    is_toxic = any(word in lowercase_text for word in toxic_words)
     if is_toxic:
         return {"label": "NEGATIVE", "score": 0.90, "toxicity": 0.85, "source": "local-fallback"}
-    if any(w in lowered for w in pos_words):
+    if any(word in lowercase_text for word in pos_words):
         return {"label": "POSITIVE", "score": 0.85, "toxicity": 0.02, "source": "local-fallback"}
-    if any(w in lowered for w in neg_words):
+    if any(word in lowercase_text for word in neg_words):
         return {"label": "NEGATIVE", "score": 0.80, "toxicity": 0.15, "source": "local-fallback"}
     return {"label": "NEUTRAL", "score": 0.75, "toxicity": 0.01, "source": "local-fallback"}
 
@@ -61,12 +61,12 @@ async def enrich_text(payload: EnrichRequest):
     }
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(url, json=body)
-            resp.raise_for_status()
-            raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(raw)
-            parsed["source"] = f"gemini:{GEMINI_MODEL}"
-            return parsed
+            response = await client.post(url, json=body)
+            response.raise_for_status()
+            analysis_json = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+            analysis = json.loads(analysis_json)
+            analysis["source"] = f"gemini:{GEMINI_MODEL}"
+            return analysis
     except Exception:
         return local_fallback_analysis(payload.text)
 
@@ -91,9 +91,9 @@ async def summarize_board(payload: SummaryRequest):
     body = {"contents": [{"parts": [{"text": prompt}]}]}
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
-            resp = await client.post(url, json=body)
-            resp.raise_for_status()
-            summary = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            response = await client.post(url, json=body)
+            response.raise_for_status()
+            summary = response.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
             return {"ai_summary": summary}
     except Exception:
         return {

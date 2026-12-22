@@ -1,6 +1,5 @@
 import os
 import asyncio
-import json
 from typing import List
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -12,7 +11,7 @@ REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 EXTERNAL_ADAPTER_URL = os.getenv("EXTERNAL_ADAPTER_URL", "http://localhost:8006")
 
 app = FastAPI(title="Analytics Engine Service", version="1.0.0")
-recent_events_count = 0
+broker_events_processed = 0
 
 
 class AnalyzeRequest(BaseModel):
@@ -22,15 +21,17 @@ class AnalyzeRequest(BaseModel):
 
 
 async def broker_listener():
-    global recent_events_count
+    global broker_events_processed
     while True:
         try:
-            r = aioredis.Redis(host=REDIS_HOST, port=REDIS_PORT, decode_responses=True)
-            pubsub = r.pubsub()
+            redis_client = aioredis.Redis(
+                host=REDIS_HOST, port=REDIS_PORT, decode_responses=True
+            )
+            pubsub = redis_client.pubsub()
             await pubsub.subscribe("guestbook.events")
-            async for msg in pubsub.listen():
-                if msg["type"] == "message":
-                    recent_events_count += 1
+            async for event in pubsub.listen():
+                if event["type"] == "message":
+                    broker_events_processed += 1
         except Exception:
             await asyncio.sleep(3)
 
@@ -42,42 +43,44 @@ async def startup_event():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "broker_events_processed": recent_events_count}
+    return {"status": "ok", "broker_events_processed": broker_events_processed}
 
 
 @app.post("/analyze")
 async def analyze(payload: AnalyzeRequest):
-    received = payload.stats.get("total_received", 0)
-    approved = payload.stats.get("total_approved", 0)
-    rejected = payload.stats.get("total_rejected", 0)
-    rejection_rate = round((rejected / received * 100), 2) if received > 0 else 0.0
+    total_received = payload.stats.get("total_received", 0)
+    total_approved = payload.stats.get("total_approved", 0)
+    total_rejected = payload.stats.get("total_rejected", 0)
+    rejection_rate = (
+        round(total_rejected / total_received * 100, 2) if total_received > 0 else 0.0
+    )
 
-    dist = {"POSITIVE": 0, "NEUTRAL": 0, "NEGATIVE": 0}
-    for m in payload.messages:
-        lbl = m.get("sentiment", "NEUTRAL").upper()
-        if lbl in dist:
-            dist[lbl] += 1
+    sentiment_distribution = {"POSITIVE": 0, "NEUTRAL": 0, "NEGATIVE": 0}
+    for message in payload.messages:
+        sentiment = message.get("sentiment", "NEUTRAL").upper()
+        if sentiment in sentiment_distribution:
+            sentiment_distribution[sentiment] += 1
         else:
-            dist["NEUTRAL"] += 1
+            sentiment_distribution["NEUTRAL"] += 1
 
     insights = {
-        "total_received": received,
-        "total_approved": approved,
-        "total_rejected": rejected,
+        "total_received": total_received,
+        "total_approved": total_approved,
+        "total_rejected": total_rejected,
         "rejection_rate": rejection_rate,
-        "sentiment_distribution": dist,
+        "sentiment_distribution": sentiment_distribution,
     }
 
     if payload.include_ai_summary:
-        texts = [m.get("message_text", "") for m in payload.messages]
+        message_texts = [message.get("message_text", "") for message in payload.messages]
         try:
             async with httpx.AsyncClient(timeout=6.0) as client:
-                resp = await client.post(
+                response = await client.post(
                     f"{EXTERNAL_ADAPTER_URL}/summarize",
-                    json={"messages": texts, "stats": insights},
+                    json={"messages": message_texts, "stats": insights},
                 )
-                if resp.status_code == 200:
-                    insights["ai_summary"] = resp.json().get("ai_summary")
+                if response.status_code == 200:
+                    insights["ai_summary"] = response.json().get("ai_summary")
         except Exception:
             insights["ai_summary"] = "Riepilogo AI temporaneamente non disponibile."
 

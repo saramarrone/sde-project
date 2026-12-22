@@ -9,7 +9,7 @@ import redis
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 
-r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, decode_responses=True)
+redis_client = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, decode_responses=True)
 
 app = FastAPI(title="Guestbook Data Service", version="1.0.0")
 
@@ -24,7 +24,7 @@ class ApprovedRecordIn(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "redis": r.ping()}
+    return {"status": "ok", "redis": redis_client.ping()}
 
 
 @app.post("/records", status_code=201)
@@ -39,36 +39,37 @@ def create_approved_record(payload: ApprovedRecordIn):
         "toxicity": payload.toxicity,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    pipe = r.pipeline()
-    pipe.lpush("guestbook:approved_ids", msg_id)
-    pipe.set(f"guestbook:msg:{msg_id}", json.dumps(record))
-    pipe.incr("stats:received")
-    pipe.incr("stats:approved")
-    pipe.execute()
+    # La lista conserva l'ordine degli ID. Ogni messaggio ha la propria chiave.
+    pipeline = redis_client.pipeline()
+    pipeline.lpush("guestbook:approved_ids", msg_id)
+    pipeline.set(f"guestbook:msg:{msg_id}", json.dumps(record))
+    pipeline.incr("stats:received")
+    pipeline.incr("stats:approved")
+    pipeline.execute()
     return record
 
 
 @app.post("/records/rejected", status_code=200)
 def register_rejected():
-    pipe = r.pipeline()
-    pipe.incr("stats:received")
-    pipe.incr("stats:rejected")
-    res = pipe.execute()
-    return {"total_received": res[0], "total_rejected": res[1]}
+    pipeline = redis_client.pipeline()
+    pipeline.incr("stats:received")
+    pipeline.incr("stats:rejected")
+    total_received, total_rejected = pipeline.execute()
+    return {"total_received": total_received, "total_rejected": total_rejected}
 
 
 @app.get("/records")
 def list_records():
-    ids = r.lrange("guestbook:approved_ids", 0, -1)
+    message_ids = redis_client.lrange("guestbook:approved_ids", 0, -1)
     messages = []
-    for mid in ids:
-        raw = r.get(f"guestbook:msg:{mid}")
-        if raw:
-            messages.append(json.loads(raw))
+    for message_id in message_ids:
+        record_json = redis_client.get(f"guestbook:msg:{message_id}")
+        if record_json:
+            messages.append(json.loads(record_json))
     stats = {
-        "total_received": int(r.get("stats:received") or 0),
-        "total_approved": int(r.get("stats:approved") or 0),
-        "total_rejected": int(r.get("stats:rejected") or 0),
+        "total_received": int(redis_client.get("stats:received") or 0),
+        "total_approved": int(redis_client.get("stats:approved") or 0),
+        "total_rejected": int(redis_client.get("stats:rejected") or 0),
     }
     return {"messages": messages, "stats": stats}
 
@@ -76,10 +77,10 @@ def list_records():
 @app.delete("/records/{msg_id}")
 def delete_record(msg_id: str):
     key = f"guestbook:msg:{msg_id}"
-    if not r.exists(key):
+    if not redis_client.exists(key):
         raise HTTPException(status_code=404, detail="Message not found")
-    pipe = r.pipeline()
-    pipe.delete(key)
-    pipe.lrem("guestbook:approved_ids", 0, msg_id)
-    pipe.execute()
+    pipeline = redis_client.pipeline()
+    pipeline.delete(key)
+    pipeline.lrem("guestbook:approved_ids", 0, msg_id)
+    pipeline.execute()
     return {"deleted": msg_id}

@@ -65,28 +65,29 @@ async def submit_message(
 ):
     user_claims = decode_token(authorization)
     author = user_claims["sub"] if user_claims else (payload.author or "Anonymous")
-    is_auth = user_claims is not None
+    is_authenticated = user_claims is not None
 
     async with httpx.AsyncClient(timeout=8.0) as client:
-        # Fase 1: Chiamate parallele verso Adapter AI e Moderation Service
-        enrich_task = client.post(
+        # L'analisi del testo e la moderazione possono partire insieme.
+        enrichment_request = client.post(
             f"{EXTERNAL_ADAPTER_URL}/enrich", json={"text": payload.message_text}
         )
-        mod_task = client.post(
+        moderation_request = client.post(
             f"{MODERATION_SERVICE_URL}/moderate",
             json={
                 "author": author,
                 "message_text": payload.message_text,
-                "is_authenticated": is_auth,
+                "is_authenticated": is_authenticated,
             },
         )
-        enrich_resp, mod_resp = await asyncio.gather(enrich_task, mod_task)
-        enrich_data = enrich_resp.json()
-        mod_data = mod_resp.json()
+        enrichment_response, moderation_response = await asyncio.gather(
+            enrichment_request, moderation_request
+        )
+        enrichment = enrichment_response.json()
+        moderation = moderation_response.json()
 
-        # Fase 2: Decisione binaria sequenziale
-        flags = list(mod_data.get("flags", []))
-        toxicity = float(enrich_data.get("toxicity", 0.0))
+        flags = list(moderation.get("flags", []))
+        toxicity = float(enrichment.get("toxicity", 0.0))
         if toxicity >= 0.7:
             flags.append("TOXIC_LANGUAGE")
 
@@ -109,17 +110,17 @@ async def submit_message(
                 },
             )
 
-        saved_resp = await client.post(
+        save_response = await client.post(
             f"{DATA_SERVICE_URL}/records",
             json={
                 "author": author,
                 "message_text": payload.message_text,
-                "sentiment": enrich_data.get("label", "NEUTRAL"),
-                "sentiment_score": enrich_data.get("score", 0.5),
+                "sentiment": enrichment.get("label", "NEUTRAL"),
+                "sentiment_score": enrichment.get("score", 0.5),
                 "toxicity": toxicity,
             },
         )
-        saved_record = saved_resp.json()
+        saved_record = save_response.json()
         try:
             broker.publish(
                 "guestbook.events",
@@ -133,8 +134,8 @@ async def submit_message(
             "data": {
                 **saved_record,
                 "sentiment_analysis": {
-                    "label": enrich_data.get("label", "NEUTRAL"),
-                    "score": enrich_data.get("score", 0.5),
+                    "label": enrichment.get("label", "NEUTRAL"),
+                    "score": enrichment.get("score", 0.5),
                     "toxicity": toxicity,
                 },
                 "moderation": {"status": "APPROVED", "is_safe": True, "flags": []},

@@ -67,48 +67,52 @@
       const username = document.getElementById("loginUser").value || "user";
       const selectedRole = document.getElementById("loginRole").value;
       const password = document.getElementById("loginPass").value;
-      const res = await fetch(`${SUBMIT_API}/api/v1/auth/login`, {
+      const response = await fetch(`${SUBMIT_API}/api/v1/auth/login`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, role: selectedRole, password })
       });
-      const data = await res.json();
-      if (!res.ok) return alert(data.detail || "Errore login");
-      token = data.access_token; role = data.role;
-      localStorage.setItem("sde_token", token); localStorage.setItem("sde_role", role);
-      updateAuthUI(); loadBoard();
+      const loginResult = await response.json();
+      if (!response.ok) return alert(loginResult.detail || "Errore login");
+
+      token = loginResult.access_token;
+      role = loginResult.role;
+      localStorage.setItem("sde_token", token);
+      localStorage.setItem("sde_role", role);
+      updateAuthUI();
+      loadBoard();
     }
 
     function logout() {
       token = ""; role = "anonymous";
       localStorage.removeItem("sde_token"); localStorage.removeItem("sde_role");
-      updateAuthUI(); loadBoard();
+      updateAuthUI();
+      loadBoard();
     }
 
     async function submitMessage() {
       const author = document.getElementById("author").value;
-      const message_text = document.getElementById("messageText").value;
+      const messageText = document.getElementById("messageText").value;
       const headers = { "Content-Type": "application/json" };
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
-      const res = await fetch(`${SUBMIT_API}/api/v1/submit`, {
-        method: "POST", headers, body: JSON.stringify({ author, message_text })
+      const response = await fetch(`${SUBMIT_API}/api/v1/submit`, {
+        method: "POST", headers, body: JSON.stringify({ author, message_text: messageText })
       });
-      const data = await res.json();
-      const fb = document.getElementById("submitFeedback");
-      if (res.status === 201) {
-        fb.style.color = "#16a34a";
-        fb.innerText = `Approvato! Sentiment: ${data.data.sentiment_analysis.label}`;
+      const submissionResult = await response.json();
+      const feedback = document.getElementById("submitFeedback");
+      if (response.status === 201) {
+        feedback.style.color = "#16a34a";
+        feedback.innerText = `Approvato! Sentiment: ${submissionResult.data.sentiment_analysis.label}`;
         document.getElementById("messageText").value = "";
-        loadBoard();
       } else {
-        fb.style.color = "#dc2626";
-        fb.innerText = `Rifiutato (${res.status}): ${(data.moderation?.flags || []).join(", ")}`;
-        loadBoard();
+        feedback.style.color = "#dc2626";
+        feedback.innerText = `Rifiutato (${response.status}): ${(submissionResult.moderation?.flags || []).join(", ")}`;
       }
+      loadBoard();
     }
 
-    async function deleteMsg(id) {
-      await fetch(`${FEED_API}/api/v1/messages/${id}`, {
+    async function deleteMessage(messageId) {
+      await fetch(`${FEED_API}/api/v1/messages/${messageId}`, {
         method: "DELETE", headers: { "Authorization": `Bearer ${token}` }
       });
       loadBoard();
@@ -116,32 +120,32 @@
 
     async function loadBoard() {
       const headers = token ? { "Authorization": `Bearer ${token}` } : {};
-      const res = await fetch(`${FEED_API}/api/v1/board`, { headers });
-      const data = await res.json();
-      const ins = data.insights || {};
-      const dist = ins.sentiment_distribution || {};
+      const response = await fetch(`${FEED_API}/api/v1/board`, { headers });
+      const board = await response.json();
+      const insights = board.insights || {};
+      const sentimentDistribution = insights.sentiment_distribution || {};
 
-      let kpis = `
-        <div class="kpi">Ricevuti<strong>${ins.total_received ?? 0}</strong></div>
-        <div class="kpi">Approvati<strong>${ins.total_approved ?? 0}</strong></div>
-        <div class="kpi">Positivi<strong>${dist.POSITIVE ?? 0}</strong></div>
-        <div class="kpi">Neutrali<strong>${dist.NEUTRAL ?? 0}</strong></div>
-        <div class="kpi">Negativi<strong>${dist.NEGATIVE ?? 0}</strong></div>
+      let kpiMarkup = `
+        <div class="kpi">Ricevuti<strong>${insights.total_received ?? 0}</strong></div>
+        <div class="kpi">Approvati<strong>${insights.total_approved ?? 0}</strong></div>
+        <div class="kpi">Positivi<strong>${sentimentDistribution.POSITIVE ?? 0}</strong></div>
+        <div class="kpi">Neutrali<strong>${sentimentDistribution.NEUTRAL ?? 0}</strong></div>
+        <div class="kpi">Negativi<strong>${sentimentDistribution.NEGATIVE ?? 0}</strong></div>
       `;
-      if (ins.total_rejected !== undefined) {
-        kpis += `<div class="kpi">Rifiutati<strong>${ins.total_rejected} (${ins.rejection_rate}%)</strong></div>`;
+      if (insights.total_rejected !== undefined) {
+        kpiMarkup += `<div class="kpi">Rifiutati<strong>${insights.total_rejected} (${insights.rejection_rate}%)</strong></div>`;
       }
-      document.getElementById("kpiGrid").innerHTML = kpis;
-      document.getElementById("aiSummary").innerText = ins.ai_summary ? `AI Summary: ${ins.ai_summary}` : "";
+      document.getElementById("kpiGrid").innerHTML = kpiMarkup;
+      document.getElementById("aiSummary").innerText = insights.ai_summary ? `AI Summary: ${insights.ai_summary}` : "";
 
       const feed = document.getElementById("feed");
-      feed.innerHTML = (data.messages || []).map(m => `
+      feed.innerHTML = (board.messages || []).map(message => `
         <div class="msg">
           <div>
-            <strong>${m.author}</strong> <span class="badge">${m.sentiment}</span>
-            <p style="margin:0.35rem 0;">${m.message_text}</p>
+            <strong>${message.author}</strong> <span class="badge">${message.sentiment}</span>
+            <p style="margin:0.35rem 0;">${message.message_text}</p>
           </div>
-          ${role === "admin" ? `<button class="danger" onclick="deleteMsg('${m.id}')">Elimina</button>` : ""}
+          ${role === "admin" ? `<button class="danger" onclick="deleteMessage('${message.id}')">Elimina</button>` : ""}
         </div>
       `).join("");
     }

@@ -32,12 +32,12 @@ async def get_board(authorization: Optional[str] = Header(default=None)):
     is_admin = role == "admin"
 
     async with httpx.AsyncClient(timeout=8.0) as client:
-        data_resp = await client.get(f"{DATA_SERVICE_URL}/records")
-        raw = data_resp.json()
-        messages = raw.get("messages", [])
-        stats = raw.get("stats", {})
+        records_response = await client.get(f"{DATA_SERVICE_URL}/records")
+        records = records_response.json()
+        messages = records.get("messages", [])
+        stats = records.get("stats", {})
 
-        analytics_resp = await client.post(
+        analytics_response = await client.post(
             f"{ANALYTICS_SERVICE_URL}/analyze",
             json={
                 "messages": messages,
@@ -45,7 +45,7 @@ async def get_board(authorization: Optional[str] = Header(default=None)):
                 "include_ai_summary": is_admin,
             },
         )
-        insights = analytics_resp.json()
+        insights = analytics_response.json()
 
         if not is_admin:
             insights.pop("total_rejected", None)
@@ -53,13 +53,13 @@ async def get_board(authorization: Optional[str] = Header(default=None)):
 
         public_messages = [
             {
-                "id": m["id"],
-                "author": m["author"],
-                "message_text": m["message_text"],
-                "sentiment": m["sentiment"],
-                "created_at": m["created_at"],
+                "id": message["id"],
+                "author": message["author"],
+                "message_text": message["message_text"],
+                "sentiment": message["sentiment"],
+                "created_at": message["created_at"],
             }
-            for m in messages
+            for message in messages
         ]
 
         return {"status": "SUCCESS", "role": role, "messages": public_messages, "insights": insights}
@@ -70,7 +70,7 @@ async def delete_message(msg_id: str, authorization: Optional[str] = Header(defa
     if get_role(authorization) != "admin":
         raise HTTPException(status_code=403, detail="Admin privileges required")
     async with httpx.AsyncClient(timeout=5.0) as client:
-        resp = await client.delete(f"{DATA_SERVICE_URL}/records/{msg_id}")
-        if resp.status_code == 404:
+        response = await client.delete(f"{DATA_SERVICE_URL}/records/{msg_id}")
+        if response.status_code == 404:
             raise HTTPException(status_code=404, detail="Message not found")
         return {"status": "DELETED", "id": msg_id}
