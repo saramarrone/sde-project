@@ -1,3 +1,10 @@
+# DATA SERVICE: gestisce la persistenza in Redis
+# Salvare i messaggi approvati,
+# Recuperare i messaggi salvati,
+# Registrare quanti messaggi vengono rifiutati,
+# Mantenere le statistiche dei messaggi ricevuti.
+# NON DECIDE se un messaggio è APPROVATO o RIFIUTATO (<- Submission Orchestrator)
+
 import os
 import json
 import uuid
@@ -9,25 +16,41 @@ import redis
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 
-redis_client = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, decode_responses=True)
+# oggetto per inviare COMANDI al database (REDIS)
+redis_client = redis.Redis(
+    host=REDIS_HOST, 
+    port=REDIS_PORT, 
+    decode_responses=True # converte risposte in bytes in stringhe
+)
 
-app = FastAPI(title="Guestbook Data Service", version="1.0.0")
+
+app = FastAPI(
+    title="Guestbook Data Service", 
+    version="1.0.0"
+)
 
 
 class ApprovedRecordIn(BaseModel):
     author: str
     message_text: str
+    # Generati da: External Adapter
+    # Inviati da: Submission Orchestrator
+    # External Adapter -> Submission Orchestrator -> Data Service
     sentiment: str = "NEUTRAL"
     sentiment_score: float = 0.5
     toxicity: float = 0.0
 
-
+# verifica che REDIS sia attivo
 @app.get("/health")
 def health():
-    return {"status": "ok", "redis": redis_client.ping()}
+    return {
+        "status": "ok", 
+        "redis": redis_client.ping()
+        }
 
-
+# Client -> Submission Orchestrator -> Data Service (adds ID and timestamp) -> Redis
 @app.post("/records", status_code=201)
+# utilizziamo struttura ApprovedRecordIn + ID e timestamp generati qui (non li aspettiamo dal client)
 def create_approved_record(payload: ApprovedRecordIn):
     msg_id = f"msg_{uuid.uuid4().hex[:8]}"
     record = {
@@ -39,16 +62,16 @@ def create_approved_record(payload: ApprovedRecordIn):
         "toxicity": payload.toxicity,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    # La lista conserva l'ordine degli ID. Ogni messaggio ha la propria chiave.
-    pipeline = redis_client.pipeline()
+    # salva il messaggio in REDIS e aggiorna statistiche
+    pipeline = redis_client.pipeline() # per eseguire tutti i comandi insieme
     pipeline.lpush("guestbook:approved_ids", msg_id)
-    pipeline.set(f"guestbook:msg:{msg_id}", json.dumps(record))
+    pipeline.set(f"guestbook:msg:{msg_id}", json.dumps(record)) # json.dumps converte dizionario in una stringa json
     pipeline.incr("stats:received")
     pipeline.incr("stats:approved")
     pipeline.execute()
     return record
 
-
+# DA RIVEDERE OUTPUT EXECUTE APPROVED
 @app.post("/records/rejected", status_code=200)
 def register_rejected():
     pipeline = redis_client.pipeline()
