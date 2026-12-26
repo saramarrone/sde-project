@@ -20,8 +20,7 @@ BLACKLIST = {
     "buy followers",
     "buy likes",
     "boost your followers",
-    "check my bio",
-    "check my profile",
+    "check out my bio",
 
     # Financial scams
     "free money",
@@ -101,40 +100,64 @@ class ModerationRequest(BaseModel):
     message_text: str # testo del messaggio
     is_authenticated: bool = False # indica se l'autore è autenticato
 
-
+# serve a controllare se il Moderation Service è attivo
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
-
+# Client -> Submission Orchestrator -> Moderation Service 
+# (checks length, URLs, blacklist, rate limit)
 @app.post("/moderate")
 def moderate(payload: ModerationRequest):
-    flags = []
+    flags = [] # lista per segnare problemi trovati
     text = payload.message_text.strip()
 
-    if len(text) < 3 or len(text) > 500:
-        flags.append("INVALID_LENGTH")
+    # Controlla la lunghezza del messaggio
+    if len(text) <= 1 or len(text) > 1000:
+        flags.append("INVALID_LENGTH") # se la lunghezza non rispetta il range aggiunge un FLAG
 
+    # Controlla la presenza di URL nel messaggio
     if re.search(r"(https?://|www\.)", text, re.IGNORECASE):
-        flags.append("SPAM_URL")
+        flags.append("SPAM_URL") # se trova un URL aggiunge un FLAG
 
-    lowercase_text = text.lower()
+    lowercase_text = text.lower() # converte il testo in minuscolo per controntarlo con la balcklist
+
+    # Sostituisce i numeri utilizzati per mascherare parole vietate
+    lowercase_text = lowercase_text.translate(str.maketrans({
+        "1": "i",
+        "3": "e",
+        "4": "a",
+        "5": "s",
+        "6": "g",
+        "8": "b",
+        "0": "o"
+    }))
+
+    # Controlla se il messaggio contiene parole vietate
     if any(word in lowercase_text for word in BLACKLIST):
         flags.append("BLACKLIST_WORD")
 
+
     now = time.time()
     author_limit = RATE_LIMIT_PER_MIN * (2 if payload.is_authenticated else 1)
-    recent_submission_times = [
-        submitted_at
-        for submitted_at in submission_times_by_author[payload.author]
-        if now - submitted_at < 60
-    ]
+    
+    recent_submission_times = [] # lista per salvare msg ultimi 60 secondi
+
+    for submitted_at in submission_times_by_author[payload.author]:
+        if now - submitted_at < 60: # se il msg è più recente di 60 secondi lo aggiunge alla lista
+            recent_submission_times.append(submitted_at)
+
+    # Controlla se n msg autore negli ultimi 60 secondi supera il limite consentito
     if len(recent_submission_times) >= author_limit:
-        flags.append("RATE_LIMIT_EXCEEDED")
+        flags.append("RATE_LIMIT_EXCEEDED") # in caso aggiunge un flag
+    # Aggiunge l'orario di adesso alla lista (così conta anche questo tentativo)
     recent_submission_times.append(now)
+    # aggiorna la lista degli invii dell'autore eliminando messaggi più vecchi di 60s
     submission_times_by_author[payload.author] = recent_submission_times
 
-    is_safe = len(flags) == 0
+    is_safe = len(flags) == 0 # se non ci sono flag è safe
+    
+    # ritorna il risultato dell'analisi
     return {
         "status": "APPROVED" if is_safe else "REJECTED",
         "is_safe": is_safe,

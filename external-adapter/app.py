@@ -10,11 +10,11 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 app = FastAPI(title="External AI Enrichment Adapter", version="1.0.0")
 
-
+# definisce la struttura dei dati in input
 class EnrichRequest(BaseModel):
-    text: str
+    text: str # testo del messaggio da analizzare
 
-
+# struttura dati in input per generare un riassunto dei commenti
 class SummaryRequest(BaseModel):
     messages: List[str]
     stats: dict
@@ -22,9 +22,42 @@ class SummaryRequest(BaseModel):
 
 def local_fallback_analysis(text: str) -> dict:
     lowercase_text = text.lower()
-    toxic_words = {"idiota", "stupido", "odio", "schifo", "fuck", "shit", "kill"}
-    pos_words = {"ottimo", "grande", "bello", "grazie", "loved", "great", "awesome"}
-    neg_words = {"male", "brutto", "pessimo", "bad", "terrible", "slow"}
+    toxic_words = {
+        "idiot", "stupid", "moron", "dumbass",
+        "asshole", "bastard", "bitch", "fuck",
+        "shit", "fuck you", "motherfucker",
+        "retard", "scumbag", "piece of shit",
+        "kill yourself", "kill your self",
+        "go die", "drop dead", "i will kill you",
+        "you are worthless", "go to hell",
+        "nobody likes you", "you deserve to die"
+    }
+
+    pos_words = {
+        "good", "great", "excellent", "awesome",
+        "amazing", "wonderful", "fantastic", "perfect",
+        "beautiful", "brilliant", "outstanding",
+        "love", "loved", "thanks", "helpful",
+        "impressive", "satisfied", "recommended",
+        "well done", "enjoyable", "incredible",
+        "exceptional", "happy", "pleasant",
+        "interesting", "useful", "appreciate",
+        "superb", "delighted", "impressed"
+    }
+
+    neg_words = {
+        "bad", "terrible", "awful", "horrible",
+        "poor", "disappointing", "disappointed",
+        "boring", "slow", "useless", "annoying",
+        "frustrating", "unpleasant", "unacceptable",
+        "worst", "unhappy", "dissatisfied",
+        "hate", "dislike", "not good",
+        "mediocre", "unreliable", "inefficient",
+        "confusing", "frustrated", "overrated",
+        "uncomfortable", "unprofessional", "regret",
+        "disgusting", "pathetic", "frivolous",
+        "shallow"
+    }
 
     is_toxic = any(word in lowercase_text for word in toxic_words)
     if is_toxic:
