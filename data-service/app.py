@@ -71,39 +71,42 @@ def create_approved_record(payload: ApprovedRecordIn):
     pipeline.execute()
     return record
 
-# DA RIVEDERE OUTPUT EXECUTE APPROVED
+# Client -> Submission Orchestrator -> Data Service (increments received and rejected counters) -> Redis
 @app.post("/records/rejected", status_code=200)
 def register_rejected():
-    pipeline = redis_client.pipeline()
-    pipeline.incr("stats:received")
-    pipeline.incr("stats:rejected")
-    total_received, total_rejected = pipeline.execute()
+    pipeline = redis_client.pipeline() # pipeline per inviare comandi a REDIS tutti insieme
+    pipeline.incr("stats:received") # incrementa il contatore dei messaggi ricevuti
+    pipeline.incr("stats:rejected") # incrementa il contatore dei messaggi rifiutati
+    total_received, total_rejected = pipeline.execute() # esegue i comandi e restituisce i risultati
     return {"total_received": total_received, "total_rejected": total_rejected}
 
-
+# Client -> Feed Orchestrator -> Data Service (retrieves approved messages and stats) -> Redis
 @app.get("/records")
 def list_records():
+    # recupera tutti i messaggi approvati da Redis (da 0 a -1 -> tutti i messaggi)
     message_ids = redis_client.lrange("guestbook:approved_ids", 0, -1)
-    messages = []
-    for message_id in message_ids:
-        record_json = redis_client.get(f"guestbook:msg:{message_id}")
-        if record_json:
-            messages.append(json.loads(record_json))
+    messages = [] # lista vuota in cui mettere i messaggi
+    for message_id in message_ids: # itera su ogni messaggio approvato
+        record_json = redis_client.get(f"guestbook:msg:{message_id}") # recupera il messaggio tramite ID
+        if record_json: # se il messaggio esiste
+            messages.append(json.loads(record_json)) # aggiunge il messaggio alla lista
+    # recupera le statistiche da Redis
     stats = {
         "total_received": int(redis_client.get("stats:received") or 0),
-        "total_approved": int(redis_client.get("stats:approved") or 0),
-        "total_rejected": int(redis_client.get("stats:rejected") or 0),
+        "total_approved": int(redis_client.get("stats:approved") or 0), 
+        "total_rejected": int(redis_client.get("stats:rejected") or 0), 
     }
+    # restituisce la lista di messaggi approvati e le statistiche
     return {"messages": messages, "stats": stats}
 
-
+# Client -> Feed Orchestrator -> Data Service (deletes message by ID) -> Redis
 @app.delete("/records/{msg_id}")
 def delete_record(msg_id: str):
-    key = f"guestbook:msg:{msg_id}"
+    key = f"guestbook:msg:{msg_id}" # crea la chiave del messaggio ("msg_a1b2c3d4" -> "guestbook:msg:msg_a1b2c3d4")
     if not redis_client.exists(key):
         raise HTTPException(status_code=404, detail="Message not found")
     pipeline = redis_client.pipeline()
-    pipeline.delete(key)
-    pipeline.lrem("guestbook:approved_ids", 0, msg_id)
+    pipeline.delete(key) # elimina il messaggio da Redis
+    pipeline.lrem("guestbook:approved_ids", 0, msg_id) # elimina l'ID del messaggio dalla lista dei messaggi approvati
     pipeline.execute()
-    return {"deleted": msg_id}
+    return {"deleted": msg_id} # restituisce l'ID del messaggio eliminato
