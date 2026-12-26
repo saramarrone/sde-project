@@ -78,7 +78,7 @@ def register_rejected():
     pipeline.incr("stats:received") # incrementa il contatore dei messaggi ricevuti
     pipeline.incr("stats:rejected") # incrementa il contatore dei messaggi rifiutati
     total_received, total_rejected = pipeline.execute() # esegue i comandi e restituisce i risultati
-    return {"total_received": total_received, "total_rejected": total_rejected}
+    return {"total_received": total_received, "total_rejected": total_rejected} #NON HO CAPITO PERCHE GLIELO PASSI COSI
 
 # Client -> Feed Orchestrator -> Data Service (retrieves approved messages and stats) -> Redis
 @app.get("/records")
@@ -90,7 +90,7 @@ def list_records():
         record_json = redis_client.get(f"guestbook:msg:{message_id}") # recupera il messaggio tramite ID
         if record_json: # se il messaggio esiste
             messages.append(json.loads(record_json)) # aggiunge il messaggio alla lista
-    # recupera le statistiche da Redis
+    # recupera le statistiche da Redis, la chiave=total.. valore=int(redis_client.get("stats:...") or 0) -> se non esiste la chiave, restituisce 0
     stats = {
         "total_received": int(redis_client.get("stats:received") or 0),
         "total_approved": int(redis_client.get("stats:approved") or 0), 

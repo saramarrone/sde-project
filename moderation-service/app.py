@@ -20,6 +20,8 @@ BLACKLIST = {
     "buy followers",
     "buy likes",
     "boost your followers",
+    "check my bio",
+    "check my profile",
 
     # Financial scams
     "free money",
