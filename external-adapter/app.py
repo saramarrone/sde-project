@@ -154,12 +154,12 @@ async def enrich_text(payload: EnrichRequest):
         },
     }
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client: # client http per inviare la richiesta al modello AI
+        async with httpx.AsyncClient(timeout=5.0) as client: # crea client http per inviare la richiesta al modello AI
             response = await client.post(url, json=body) # invia la richiesta al modello AI con json = body
             response.raise_for_status() # eccezione in caso di errore http
-            analysis_json = response.json()["candidates"][0]["content"]["parts"][0]["text"] # (DA RIVEDERE) Estrae il risultato dell'analisi dalla risposta di Gemini 
-            validated = EnrichResponse.model_validate(json.loads(analysis_json))
-            result = validated.model_dump()
+            analysis_json = response.json()["candidates"][0]["content"]["parts"][0]["text"] # Estrae il testo JSON generato da Gemini dalla struttura della risposta HTTP
+            validated = EnrichResponse.model_validate(json.loads(analysis_json)) # Converte il JSON estratto in un dizionario e lo valida rispetto al modello EnrichResponse
+            result = validated.model_dump() # Converte l'oggetto Python validato in un dizionario Python
             result["source"] = f"gemini:{GEMINI_MODEL}"
             return result
     except Exception:
