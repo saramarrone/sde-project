@@ -83,6 +83,7 @@ def local_fallback_analysis(text: str) -> dict:
     }
 
     # controllo utilizzato solo quando il modello AI NON riponde (local fallback)
+    # toxicity: tossicità di un messagio, score: quanto il modello è sicuro della sua risposta
     is_toxic = any(word in lowercase_text for word in toxic_words)
     if is_toxic:
         return {"label": "NEGATIVE", "score": 0.90, "toxicity": 0.85, "source": "local-fallback"}
@@ -90,7 +91,7 @@ def local_fallback_analysis(text: str) -> dict:
         return {"label": "NEGATIVE", "score": 0.80, "toxicity": 0.15, "source": "local-fallback"}
     if any(word in lowercase_text for word in pos_words):
         return {"label": "POSITIVE", "score": 0.85, "toxicity": 0.02, "source": "local-fallback"}
-    return {"label": "NEUTRAL", "score": 0.75, "toxicity": 0.01, "source": "local-fallback"}
+    return {"label": "NEUTRAL", "score": 0.55, "toxicity": 0.01, "source": "local-fallback"}
 
 
 @app.get("/health")
@@ -153,10 +154,10 @@ async def enrich_text(payload: EnrichRequest):
         },
     }
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.post(url, json=body)
-            response.raise_for_status()
-            analysis_json = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+        async with httpx.AsyncClient(timeout=5.0) as client: # client http per inviare la richiesta al modello AI
+            response = await client.post(url, json=body) # invia la richiesta al modello AI con json = body
+            response.raise_for_status() # eccezione in caso di errore http
+            analysis_json = response.json()["candidates"][0]["content"]["parts"][0]["text"] # (DA RIVEDERE) Estrae il risultato dell'analisi dalla risposta di Gemini 
             validated = EnrichResponse.model_validate(json.loads(analysis_json))
             result = validated.model_dump()
             result["source"] = f"gemini:{GEMINI_MODEL}"
