@@ -160,31 +160,33 @@ async def enrich_text(payload: EnrichRequest):
             analysis_json = response.json()["candidates"][0]["content"]["parts"][0]["text"] # Estrae il testo JSON generato da Gemini dalla struttura della risposta HTTP
             validated = EnrichResponse.model_validate(json.loads(analysis_json)) # Converte il JSON estratto in un dizionario e lo valida rispetto al modello EnrichResponse
             result = validated.model_dump() # Обычно, validated è un modello Pydantic: prima controlla e organizza i dati, poi model_dump() li converte in un formato comodo da usare o inviare.
-            result["source"] = f"gemini:{GEMINI_MODEL}"
-            return result
+            result["source"] = f"gemini:{GEMINI_MODEL}" # indica quale modello Gemini ha generato l'analisi (per differenziare gemini da local fallback)
+            return result 
     except Exception:
         return local_fallback_analysis(payload.text)
 
-
+# --- RIASSUNTO AI COMMENTI ---
+# crea un riassunto dei commenti approvati nella bacheca
+# Client -> Feed Orchestrator -> External Adapter -> Gemini API (or local summary fallback)
 @app.post("/summarize")
 async def summarize_board(payload: SummaryRequest):
     if not payload.messages:
-        return {"ai_summary": "Nessun messaggio approvato presente in bacheca."}
+        return {"automatic_summary": "Nessun messaggio approvato presente in bacheca."}
 
     if not GEMINI_API_KEY:
         return {
-            "ai_summary": f"Riepilogo automatico: {len(payload.messages)} messaggi attivi. "
+            "automatic_summary": f"Riepilogo automatico: {len(payload.messages)} messaggi attivi. "
             f"Tasso di rifiuto attuale: {payload.stats.get('rejection_rate', 0)}%."
         }
 
     # esclude eventuali messaggi con tentativi di prompt injection
     safe_messages = [
-        msg for msg in payload.messages[:15]
-        if not detect_prompt_injection(msg)
+        msg for msg in payload.messages[:15] #i primi 15 per non appesantire la richiesta
+        if not detect_prompt_injection(msg) # scarta eventuale prompt injection
     ]
     if not safe_messages:
         return {
-            "ai_summary": f"Riepilogo locale: {len(payload.messages)} messaggi approvati in bacheca."
+            "automatic_summary": f"Riepilogo locale: {len(payload.messages)} messaggi approvati in bacheca."
         }
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
@@ -201,7 +203,8 @@ async def summarize_board(payload: SummaryRequest):
             "parts": [{"text": system_instruction}]
         },
         "contents": [
-            {"parts": [{"text": json.dumps(safe_messages, ensure_ascii=False)}]}
+            # converte una lista python in una stringa e lascia invariati i caratteri strani (è,à,...)
+            {"parts": [{"text": json.dumps(safe_messages, ensure_ascii=False)}]} 
         ],
     }
     try:
