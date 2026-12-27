@@ -45,7 +45,7 @@ class ApprovedRecordIn(BaseModel):
 def health():
     return {
         "status": "ok", 
-        "redis": redis_client.ping()
+        "redis": redis_client.ping() #facciamo il ping per controllare che il servizio esterno sia funzionante
         }
 
 # Client -> Submission Orchestrator -> Data Service (adds ID and timestamp) -> Redis

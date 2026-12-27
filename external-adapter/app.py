@@ -159,7 +159,7 @@ async def enrich_text(payload: EnrichRequest):
             response.raise_for_status() # eccezione in caso di errore http
             analysis_json = response.json()["candidates"][0]["content"]["parts"][0]["text"] # Estrae il testo JSON generato da Gemini dalla struttura della risposta HTTP
             validated = EnrichResponse.model_validate(json.loads(analysis_json)) # Converte il JSON estratto in un dizionario e lo valida rispetto al modello EnrichResponse
-            result = validated.model_dump() # Converte l'oggetto Python validato in un dizionario Python
+            result = validated.model_dump() # Обычно, validated è un modello Pydantic: prima controlla e organizza i dati, poi model_dump() li converte in un formato comodo da usare o inviare.
             result["source"] = f"gemini:{GEMINI_MODEL}"
             return result
     except Exception:
