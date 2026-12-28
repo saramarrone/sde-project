@@ -10,6 +10,10 @@ REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 EXTERNAL_ADAPTER_URL = os.getenv("EXTERNAL_ADAPTER_URL", "http://localhost:8006")
 
+# riceve total_approved, total_rejected e total_received già pronti dentro payload.stats 
+# (da feed-orchestrator, che li legge da data-service), li copia dentro insights e calcola sopra di essi le metriche derivate
+#  — rejection_rate e sentiment_distribution — prima di passarli eventualmente a external-adapter per
+#  l'ai_summary.
 app = FastAPI(title="Analytics Engine Service", version="1.0.0")
 broker_events_processed = 0
 
