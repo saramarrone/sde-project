@@ -15,31 +15,35 @@ EXTERNAL_ADAPTER_URL = os.getenv("EXTERNAL_ADAPTER_URL", "http://localhost:8006"
 #  — rejection_rate e sentiment_distribution — prima di passarli eventualmente a external-adapter per
 #  l'ai_summary.
 app = FastAPI(title="Analytics Engine Service", version="1.0.0")
-broker_events_processed = 0
+broker_events_processed = 0 # contatore di quanti eventi/notifiche analytics-service ha ricevuto da Redis
 
-
+# Modello dei dati che l'Analytics Service si aspetta in ingresso 
 class AnalyzeRequest(BaseModel):
-    messages: List[dict]
-    stats: dict
-    include_ai_summary: bool = False
+    messages: List[dict] # lista completa dei messaggi approvati (dict - un dizionario per ogni msg [id, author, message_text, ...])
+    stats: dict # stats total_received, total_approved e total_rejected [calcolate da DATA SERVICE]
+    include_ai_summary: bool = False # se true, viene chiesto a external-adapter di calcolare l'ai_summary
 
 
+# Funzione asincrona che gira in background e ascolta gli eventi pubblicati su Redis
 async def broker_listener():
     global broker_events_processed
     while True:
+        # Prova a connettersi a Redis e ad ascoltare i messaggi
         try:
+            # crea connessione asincrona a Redis
             redis_client = aioredis.Redis(
-                host=REDIS_HOST, port=REDIS_PORT, decode_responses=True
+                host=REDIS_HOST, port=REDIS_PORT, decode_responses=True # decode_responses=True significa che i messaggi verranno decodificati automaticamente da bytes a stringhe
             )
-            pubsub = redis_client.pubsub()
-            await pubsub.subscribe("guestbook.events")
+            pubsub = redis_client.pubsub() # Attiva la modalità di ascolto in tempo reale (Pub/Sub) su Redis
+            await pubsub.subscribe("guestbook.events") # Si iscrive al canale "guestbook.events" per ricevere le notifiche
+            # Resta in attesa e legge ogni evento che arriva su quel canale
             async for event in pubsub.listen():
                 if event["type"] == "message":
                     broker_events_processed += 1
         except Exception:
             await asyncio.sleep(3)
 
-
+# Quando l'app si avvia, crea un task che esegue la funzione broker_listener in background
 @app.on_event("startup")
 async def startup_event():
     asyncio.create_task(broker_listener())
@@ -50,6 +54,8 @@ def health():
     return {"status": "ok", "broker_events_processed": broker_events_processed}
 
 
+# Client -> Feed Orchestrator -> Analytics Service (computes stats & sentiment) [-> External Adapter]
+# Calcola statistiche (tasso di rifiuto e sentiment) e, se richiesto, aggiunge il riassunto AI.
 @app.post("/analyze")
 async def analyze(payload: AnalyzeRequest):
     total_received = payload.stats.get("total_received", 0)
